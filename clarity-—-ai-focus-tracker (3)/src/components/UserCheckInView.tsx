@@ -711,7 +711,7 @@ export function UserCheckInView() {
                   className="min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition-colors whitespace-nowrap"
                 >
                   <CameraOff className="w-4 h-4" />
-                  Stop Sharing
+                  wait for magick
                 </button>
                 <button
                   type="button"
@@ -720,7 +720,7 @@ export function UserCheckInView() {
                   className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60 whitespace-nowrap"
                 >
                   <RefreshCw className={`w-4 h-4 ${switchingCamera ? 'animate-spin' : ''}`} />
-                  Switch camera
+                  Switch your name
                 </button>
               </>
             )}
