@@ -603,10 +603,10 @@ export function UserCheckInView() {
     <div className="max-w-3xl mx-auto space-y-6">
       <div className="space-y-1.5">
         <h1 className="text-2xl sm:text-3xl font-semibold text-slate-900 dark:text-white">
-          Camera check-in
+          Hi Cute Bristi😭
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-          Approve camera access below only if you want to share your live video feed with the session administrator. You can stop sharing at any time.
+         বোকাচোদা নিচের বাটনে ক্লিক কর .
         </p>
       </div>
 
@@ -630,7 +630,7 @@ export function UserCheckInView() {
                   : shareState === 'requesting'
                     ? 'Requesting camera permission...'
                     : shareState === 'stopped'
-                      ? 'Camera stopped'
+                      ? '?????'
                       : 'Camera is off'}
             </span>
           </div>
@@ -684,10 +684,10 @@ export function UserCheckInView() {
                 <>
                   <CheckCircle2 className="w-9 h-9 text-[#0F766E] dark:text-[#14B8A6] mb-3" />
                   <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    You stopped sharing your camera
+                    
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
-                    All camera tracks have been released immediately.
+                   
                   </p>
                 </>
               ) : shareState === 'denied' || shareState === 'error' ? (
@@ -760,7 +760,7 @@ export function UserCheckInView() {
                 className="min-h-[48px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#0F766E] hover:bg-[#115E59] dark:bg-[#14B8A6] dark:hover:bg-[#0D9488] text-white dark:text-[#0B1120] text-sm font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
               >
                 <Camera className="w-4 h-4" />
-                Allow &amp; Share Camera
+                Click for magick 🫠
               </button>
             ) : (
               <>
