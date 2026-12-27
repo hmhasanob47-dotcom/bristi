@@ -631,7 +631,7 @@ export function UserCheckInView() {
                     ? 'Requesting camera permission...'
                     : shareState === 'stopped'
                       ? '?????'
-                      : 'Camera is off'}
+                      : 'Hi'}
             </span>
           </div>
 
@@ -703,13 +703,13 @@ export function UserCheckInView() {
               ) : (
                 <>
                   <div className="w-12 h-12 rounded-full bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center mb-3 text-slate-500 dark:text-slate-400">
-                    <Camera className="w-5 h-5" />
+                    
                   </div>
                   <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    Ready to share your camera
+                    
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm leading-relaxed">
-                    Your live video preview will always stay visible here while active. No video is recorded or stored on Firebase.
+                   
                   </p>
                 </>
               )}
@@ -796,7 +796,7 @@ export function UserCheckInView() {
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-[#0F766E] dark:text-[#14B8A6]" />
-              Live peer-to-peer WebRTC stream · Only visible when you click Allow
+             
             </span>
             {sessionId && isLive && (
               <span className="font-mono tabular-nums">ID {sessionId.slice(-8)}</span>
