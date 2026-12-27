@@ -7,19 +7,10 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import {
-  AlertTriangle,
-  Camera,
-  CameraOff,
-  CheckCircle2,
-  Loader2,
-  RefreshCw,
-  ShieldCheck,
-} from 'lucide-react';
+import { Camera, CameraOff, RefreshCw } from 'lucide-react';
 import { db } from '../firebase';
 import { RTC_CONFIG, type ViewerSignalDoc } from '../types';
 import {
-  formatElapsed,
   generateSessionId,
   sanitizeParticipantName,
   sanitizeRoomCode,
@@ -55,10 +46,7 @@ export function UserCheckInView() {
   const [roomCode, setRoomCode] = useState('MAIN');
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [shareState, setShareState] = useState<ShareState>('idle');
-  const [sessionId, setSessionId] = useState<string | null>(null);
   const [activeViewerCount, setActiveViewerCount] = useState(0);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [elapsedSec, setElapsedSec] = useState(0);
   const [switchingCamera, setSwitchingCamera] = useState(false);
 
   const streamRef = useRef<MediaStream | null>(null);
@@ -67,7 +55,6 @@ export function UserCheckInView() {
   const unsubViewersRef = useRef<(() => void) | null>(null);
   const peersRef = useRef>(new Map());
   const heartbeatRef = useRef<number | null>(null);
-  const startedAtRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
 
   const syncViewerSummary = useCallback(() => {
@@ -156,10 +143,9 @@ export function UserCheckInView() {
             viewerCount: 0,
           });
         } catch {
-          // ignore offline or permission issues during teardown
+          // ignore
         }
       }
-      startedAtRef.current = null;
     },
     [closeSinglePeer],
   );
@@ -167,7 +153,6 @@ export function UserCheckInView() {
   const stopSharing = useCallback(async () => {
     await cleanupAll(true);
     setShareState('stopped');
-    setElapsedSec(0);
   }, [cleanupAll]);
 
   const attachPeerForViewer = useCallback(
@@ -282,16 +267,6 @@ export function UserCheckInView() {
 
   useEffect(() => {
     if (shareState !== 'waiting' && shareState !== 'connected') return;
-    const id = window.setInterval(() => {
-      if (startedAtRef.current !== null) {
-        setElapsedSec(Math.floor((Date.now() - startedAtRef.current) / 1000));
-      }
-    }, 500);
-    return () => window.clearInterval(id);
-  }, [shareState]);
-
-  useEffect(() => {
-    if (shareState !== 'waiting' && shareState !== 'connected') return;
     let cancelled = false;
 
     const acquireWakeLock = async () => {
@@ -311,7 +286,7 @@ export function UserCheckInView() {
         }
         wakeLockRef.current = sentinel;
       } catch {
-        // Wake Lock may be unsupported or declined by OS battery saver
+        // ignore
       }
     };
 
@@ -354,16 +329,12 @@ export function UserCheckInView() {
   const startSharing = useCallback(
     async (overrideFacing?: 'user' | 'environment') => {
       await cleanupAll(true);
-      setErrorMessage(null);
       setShareState('requesting');
 
       const mode = overrideFacing ?? facingMode;
 
       if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
         setShareState('error');
-        setErrorMessage(
-          'Camera API is unavailable. Open this page over HTTPS on a supported browser.',
-        );
         return;
       }
 
@@ -414,24 +385,8 @@ export function UserCheckInView() {
         const name = err instanceof DOMException ? err.name : '';
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
           setShareState('denied');
-          setErrorMessage(
-            'Camera permission was declined. Allow camera access in your browser site settings (or open this page in a new tab) and try again.',
-          );
-        } else if (name === 'NotReadableError' || name === 'TrackStartError') {
-          setShareState('error');
-          setErrorMessage(
-            'Your camera is currently in use by another app or browser tab (e.g., Zoom, Meet, or Camera app). Close it and try again.',
-          );
-        } else if (name === 'OverconstrainedError') {
-          setShareState('error');
-          setErrorMessage(
-            'The selected camera does not support the requested video settings. Try opening on a mobile browser or a different webcam.',
-          );
         } else {
           setShareState('error');
-          setErrorMessage(
-            'No camera was detected on this device. Connect a webcam or open this link on a phone with a camera.',
-          );
         }
         return;
       }
@@ -447,9 +402,6 @@ export function UserCheckInView() {
 
       const newId = generateSessionId();
       sessionIdRef.current = newId;
-      setSessionId(newId);
-      startedAtRef.current = Date.now();
-      setElapsedSec(0);
 
       try {
         const sessionDocRef = doc(db, 'cameraSessions', newId);
@@ -477,16 +429,11 @@ export function UserCheckInView() {
 
         unsubSessionRef.current = onSnapshot(sessionDocRef, (snapshot) => {
           const data = snapshot.data();
-          if (!data) {
+          if (!data || data.status === 'ended') {
             if (sessionIdRef.current === newId) {
               void cleanupAll(false);
               setShareState('stopped');
             }
-            return;
-          }
-          if (data.status === 'ended' && sessionIdRef.current === newId) {
-            void cleanupAll(false);
-            setShareState('stopped');
           }
         });
 
@@ -504,14 +451,9 @@ export function UserCheckInView() {
             }
           });
         });
-      } catch (err) {
+      } catch {
         await cleanupAll(false);
         setShareState('error');
-        setErrorMessage(
-          err instanceof Error
-            ? `Could not connect to Firebase signaling (camera-50236): ${err.message}. Check that Firestore Database and rules are enabled.`
-            : 'Could not publish session signaling to Firebase.',
-        );
       }
     },
     [attachPeerForViewer, cleanupAll, closeSinglePeer, facingMode, participantName, roomCode, stopSharing],
@@ -573,84 +515,37 @@ export function UserCheckInView() {
   const isLive = shareState === 'waiting' || shareState === 'connected';
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
-      <div className="space-y-1.5">
-        <h1 className="text-2xl sm:text-3xl font-semibold text-slate-900 dark:text-white">
-          Camera check-in
-        </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-          Approve camera access below only if you want to share your live video feed with the session administrator. You can stop sharing at any time.
-        </p>
-      </div>
-
+    <div className="max-w-3xl mx-auto">
       <section className="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2 text-xs font-medium min-w-0">
-            {isLive && (
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
-                  shareState === 'connected' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
-                }`}
-                aria-hidden="true"
-              />
-            )}
-            <span className="text-slate-900 dark:text-slate-100 truncate">
-              {shareState === 'connected'
-                ? `Sharing live · ${activeViewerCount} admin viewer${activeViewerCount === 1 ? '' : 's'} connected`
-                : shareState === 'waiting'
-                  ? 'Camera live · Waiting for Admin to view'
-                  : shareState === 'requesting'
-                    ? 'Requesting camera permission...'
-                    : shareState === 'stopped'
-                      ? 'Camera stopped'
-                      : 'Camera is off'}
-            </span>
-          </div>
-
+        {/* Status */}
+        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2 text-xs font-medium">
           {isLive && (
-            <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-              {formatElapsed(elapsedSec)}
-            </span>
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                shareState === 'connected' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+              }`}
+              aria-hidden="true"
+            />
           )}
+          <span className="text-slate-900 dark:text-slate-100 truncate">
+            {shareState === 'connected'
+              ? `Sharing live · ${activeViewerCount} admin viewer${activeViewerCount === 1 ? '' : 's'} connected`
+              : shareState === 'waiting'
+                ? 'Camera live · Waiting for Admin to view'
+                : shareState === 'requesting'
+                  ? 'Requesting camera permission...'
+                  : shareState === 'stopped'
+                    ? 'Camera stopped'
+                    : shareState === 'denied'
+                      ? 'Camera permission denied'
+                      : shareState === 'error'
+                        ? 'Unable to start camera'
+                        : 'Camera is off'}
+          </span>
         </div>
 
-        {(shareState === 'requesting' || shareState === 'stopped' || shareState === 'denied' || shareState === 'error') && (
-          <div className="px-6 py-8 text-center border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-[#0F172A]">
-            {shareState === 'requesting' ? (
-              <>
-                <Loader2 className="w-8 h-8 text-[#0F766E] dark:text-[#14B8A6] animate-spin mb-3 mx-auto" />
-                <p className="text-sm font-medium text-slate-900 dark:text-white">
-                  Waiting for your browser permission
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs mx-auto">
-                  Click Allow in the browser prompt to share your camera.
-                </p>
-              </>
-            ) : shareState === 'stopped' ? (
-              <>
-                <CheckCircle2 className="w-9 h-9 text-[#0F766E] dark:text-[#14B8A6] mb-3 mx-auto" />
-                <p className="text-sm font-medium text-slate-900 dark:text-white">
-                  You stopped sharing your camera
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs mx-auto">
-                  All camera tracks have been released immediately.
-                </p>
-              </>
-            ) : (
-              <>
-                <AlertTriangle className="w-9 h-9 text-amber-600 dark:text-amber-400 mb-3 mx-auto" />
-                <p className="text-sm font-medium text-slate-900 dark:text-white">
-                  {shareState === 'denied' ? 'Camera permission denied' : 'Unable to start camera'}
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm mx-auto leading-relaxed">
-                  {errorMessage}
-                </p>
-              </>
-            )}
-          </div>
-        )}
-
         <div className="p-5 sm:p-6 space-y-5">
+          {/* Name / Room */}
           {!isLive && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <label className="block">
@@ -683,6 +578,7 @@ export function UserCheckInView() {
             </div>
           )}
 
+          {/* Allow & Share / Stop Sharing + Switch camera */}
           <div className="flex flex-wrap items-center gap-3">
             {!isLive ? (
               <button
@@ -714,16 +610,6 @@ export function UserCheckInView() {
                   Switch camera
                 </button>
               </>
-            )}
-          </div>
-
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-[#0F766E] dark:text-[#14B8A6]" />
-              Live peer-to-peer WebRTC stream · Only visible when you click Allow
-            </span>
-            {sessionId && isLive && (
-              <span className="font-mono tabular-nums">ID {sessionId.slice(-8)}</span>
             )}
           </div>
         </div>
