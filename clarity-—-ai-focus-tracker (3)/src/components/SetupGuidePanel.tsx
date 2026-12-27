@@ -1,144 +1,710 @@
-import { useEffect, useState } from 'react';
-import { Check, Copy, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
-import { RECOMMENDED_FIRESTORE_RULES } from '../firebase';
-import { FIREBASE_CONSOLE_URLS, FIREBASE_PROJECT_ID } from '../utils/firebaseErrors';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  addDoc,
+  collection,
+  doc,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import {
+  AlertTriangle,
+  Camera,
+  CameraOff,
+  CheckCircle2,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
+import { db } from '../firebase';
+import { RTC_CONFIG, type ViewerSignalDoc } from '../types';
+import {
+  formatElapsed,
+  generateSessionId,
+  sanitizeParticipantName,
+  sanitizeRoomCode,
+  summarizeUserAgent,
+} from '../utils/sessionUtils';
+import {
+  IceCandidateBuffer,
+  isPeerStateConnected,
+  isPeerStateFailed,
+  isValidIceCandidateDoc,
+} from '../utils/webrtcUtils';
 
-interface SetupGuidePanelProps {
-  defaultOpen?: boolean;
-  forceOpen?: boolean;
+type ShareState =
+  | 'idle'
+  | 'requesting'
+  | 'waiting'
+  | 'connected'
+  | 'denied'
+  | 'error'
+  | 'stopped';
+
+interface ActiveViewerPeer {
+  viewerId: string;
+  pc: RTCPeerConnection;
+  iceBuffer: IceCandidateBuffer;
+  unsubViewer: () => void;
+  unsubCandidates: () => void;
+  connected: boolean;
 }
 
-export function SetupGuidePanel({
-  defaultOpen = false,
-  forceOpen = false,
-}: SetupGuidePanelProps) {
-  const [open, setOpen] = useState(defaultOpen || forceOpen);
-  const [copiedRules, setCopiedRules] = useState(false);
-  const [copiedHost, setCopiedHost] = useState(false);
+export function UserCheckInView() {
+  const [participantName, setParticipantName] = useState('');
+  const [roomCode, setRoomCode] = useState('MAIN');
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [shareState, setShareState] = useState<ShareState>('idle');
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [activeViewerCount, setActiveViewerCount] = useState(0);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [switchingCamera, setSwitchingCamera] = useState(false);
 
+  const streamRef = useRef<MediaStream | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const unsubSessionRef = useRef<(() => void) | null>(null);
+  const unsubViewersRef = useRef<(() => void) | null>(null);
+  const peersRef = useRef>(new Map());
+  const heartbeatRef = useRef<number | null>(null);
+  const startedAtRef = useRef<number | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+
+  const syncViewerSummary = useCallback(() => {
+    let connectedCount = 0;
+    peersRef.current.forEach((p) => {
+      if (p.connected) connectedCount += 1;
+    });
+    setActiveViewerCount(connectedCount);
+    setShareState((prev) => {
+      if (prev !== 'waiting' && prev !== 'connected') return prev;
+      return connectedCount > 0 ? 'connected' : 'waiting';
+    });
+
+    const activeId = sessionIdRef.current;
+    if (activeId) {
+      void updateDoc(doc(db, 'cameraSessions', activeId), {
+        status: connectedCount > 0 ? 'connected' : 'waiting',
+        viewerCount: connectedCount,
+        lastHeartbeatMs: Date.now(),
+      }).catch(() => {});
+    }
+  }, []);
+
+  const closeSinglePeer = useCallback(
+    (viewerId: string, notifySummary: boolean) => {
+      const peer = peersRef.current.get(viewerId);
+      if (!peer) return;
+      peersRef.current.delete(viewerId);
+      peer.unsubViewer();
+      peer.unsubCandidates();
+      peer.iceBuffer.reset();
+      try {
+        peer.pc.close();
+      } catch {
+        // ignore
+      }
+      if (notifySummary) {
+        syncViewerSummary();
+      }
+    },
+    [syncViewerSummary],
+  );
+
+  const cleanupAll = useCallback(
+    async (markEnded: boolean) => {
+      if (heartbeatRef.current !== null) {
+        window.clearInterval(heartbeatRef.current);
+        heartbeatRef.current = null;
+      }
+      if (wakeLockRef.current) {
+        try {
+          await wakeLockRef.current.release();
+        } catch {
+          // ignore
+        }
+        wakeLockRef.current = null;
+      }
+      if (unsubSessionRef.current) {
+        unsubSessionRef.current();
+        unsubSessionRef.current = null;
+      }
+      if (unsubViewersRef.current) {
+        unsubViewersRef.current();
+        unsubViewersRef.current = null;
+      }
+
+      const peerIds = Array.from(peersRef.current.keys());
+      peerIds.forEach((id) => closeSinglePeer(id, false));
+      setActiveViewerCount(0);
+
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => {
+          t.onended = null;
+          t.stop();
+        });
+        streamRef.current = null;
+      }
+
+      const activeId = sessionIdRef.current;
+      sessionIdRef.current = null;
+      if (markEnded && activeId) {
+        try {
+          await updateDoc(doc(db, 'cameraSessions', activeId), {
+            status: 'ended',
+            endedAtMs: Date.now(),
+            viewerCount: 0,
+          });
+        } catch {
+          // ignore offline or permission issues during teardown
+        }
+      }
+      startedAtRef.current = null;
+    },
+    [closeSinglePeer],
+  );
+
+  const stopSharing = useCallback(async () => {
+    await cleanupAll(true);
+    setShareState('stopped');
+    setElapsedSec(0);
+  }, [cleanupAll]);
+
+  const attachPeerForViewer = useCallback(
+    async (activeSessionId: string, viewerId: string) => {
+      if (peersRef.current.has(viewerId) || !streamRef.current) return;
+
+      const pc = new RTCPeerConnection(RTC_CONFIG);
+      const iceBuffer = new IceCandidateBuffer();
+      const viewerDocRef = doc(db, 'cameraSessions', activeSessionId, 'viewers', viewerId);
+      const offerCandidatesRef = collection(viewerDocRef, 'offerCandidates');
+      const answerCandidatesRef = collection(viewerDocRef, 'answerCandidates');
+
+      const peerEntry: ActiveViewerPeer = {
+        viewerId,
+        pc,
+        iceBuffer,
+        unsubViewer: () => {},
+        unsubCandidates: () => {},
+        connected: false,
+      };
+      peersRef.current.set(viewerId, peerEntry);
+
+      streamRef.current.getTracks().forEach((track) => {
+        if (streamRef.current) {
+          pc.addTrack(track, streamRef.current);
+        }
+      });
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          void addDoc(offerCandidatesRef, event.candidate.toJSON()).catch(() => {});
+        }
+      };
+
+      const handleConnChange = () => {
+        if (!peersRef.current.has(viewerId)) return;
+        const isConn = isPeerStateConnected(pc.connectionState, pc.iceConnectionState);
+        const isFail = isPeerStateFailed(pc.connectionState, pc.iceConnectionState);
+
+        if (isConn && !peerEntry.connected) {
+          peerEntry.connected = true;
+          syncViewerSummary();
+        } else if (
+          (!isConn && peerEntry.connected && pc.connectionState === 'closed') ||
+          isFail
+        ) {
+          closeSinglePeer(viewerId, true);
+        } else if (!isConn && peerEntry.connected && pc.connectionState === 'disconnected') {
+          peerEntry.connected = false;
+          syncViewerSummary();
+        }
+      };
+
+      pc.onconnectionstatechange = handleConnChange;
+      pc.oniceconnectionstatechange = handleConnChange;
+
+      peerEntry.unsubViewer = onSnapshot(viewerDocRef, (snapshot) => {
+        if (!snapshot.exists()) {
+          closeSinglePeer(viewerId, true);
+          return;
+        }
+        const data = snapshot.data() as Partial<ViewerSignalDoc>;
+        if (data.status === 'closed') {
+          closeSinglePeer(viewerId, true);
+          return;
+        }
+        if (data.answer && !pc.currentRemoteDescription) {
+          void pc
+            .setRemoteDescription(new RTCSessionDescription(data.answer))
+            .then(() => {
+              const queued = iceBuffer.markRemoteReady();
+              queued.forEach((cand) => {
+                void pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+              });
+            })
+            .catch(() => {
+              closeSinglePeer(viewerId, true);
+            });
+        }
+      });
+
+      peerEntry.unsubCandidates = onSnapshot(answerCandidatesRef, (snapshot) => {
+        snapshot.docChanges().forEach((change) => {
+          if (change.type !== 'added') return;
+          const raw = change.doc.data() as Record<string, unknown>;
+          if (!isValidIceCandidateDoc(raw)) return;
+          const ready = iceBuffer.push(change.doc.id, raw);
+          if (ready && pc.currentRemoteDescription) {
+            void pc.addIceCandidate(new RTCIceCandidate(ready)).catch(() => {});
+          }
+        });
+      });
+
+      try {
+        const offerDescription = await pc.createOffer({ offerToReceiveVideo: false });
+        if (!peersRef.current.has(viewerId)) return;
+        await pc.setLocalDescription(offerDescription);
+        await updateDoc(viewerDocRef, {
+          offer: {
+            type: offerDescription.type,
+            sdp: offerDescription.sdp ?? '',
+          },
+          status: 'offered',
+          offeredAtMs: Date.now(),
+        });
+      } catch {
+        closeSinglePeer(viewerId, true);
+      }
+    },
+    [closeSinglePeer, syncViewerSummary],
+  );
+
+  // Elapsed timer while sharing
   useEffect(() => {
-    if (forceOpen) setOpen(true);
-  }, [forceOpen]);
+    if (shareState !== 'waiting' && shareState !== 'connected') return;
+    const id = window.setInterval(() => {
+      if (startedAtRef.current !== null) {
+        setElapsedSec(Math.floor((Date.now() - startedAtRef.current) / 1000));
+      }
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [shareState]);
 
-  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  // Keep screen awake during active consented check-in and refresh heartbeat on return
+  useEffect(() => {
+    if (shareState !== 'waiting' && shareState !== 'connected') return;
+    let cancelled = false;
 
-  const handleCopyRules = async () => {
-    try {
-      await navigator.clipboard.writeText(RECOMMENDED_FIRESTORE_RULES);
-      setCopiedRules(true);
-      window.setTimeout(() => setCopiedRules(false), 2000);
-    } catch {
-      // Fallback ignored
+    const acquireWakeLock = async () => {
+      if (
+        cancelled ||
+        document.visibilityState !== 'visible' ||
+        !('wakeLock' in navigator) ||
+        typeof navigator.wakeLock?.request !== 'function'
+      ) {
+        return;
+      }
+      try {
+        const sentinel = await navigator.wakeLock.request('screen');
+        if (cancelled) {
+          void sentinel.release().catch(() => {});
+          return;
+        }
+        wakeLockRef.current = sentinel;
+      } catch {
+        // Wake Lock may be unsupported or declined by OS battery saver
+      }
+    };
+
+    void acquireWakeLock();
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void acquireWakeLock();
+        const activeId = sessionIdRef.current;
+        if (activeId) {
+          void updateDoc(doc(db, 'cameraSessions', activeId), {
+            lastHeartbeatMs: Date.now(),
+          }).catch(() => {});
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (wakeLockRef.current) {
+        void wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
+    };
+  }, [shareState]);
+
+  // Cleanup on unmount or tab close
+  useEffect(() => {
+    const onUnload = () => {
+      void cleanupAll(true);
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      void cleanupAll(true);
+    };
+  }, [cleanupAll]);
+
+  const startSharing = useCallback(
+    async (overrideFacing?: 'user' | 'environment') => {
+      await cleanupAll(true);
+      setErrorMessage(null);
+      setShareState('requesting');
+
+      const mode = overrideFacing ?? facingMode;
+
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+        setShareState('error');
+        setErrorMessage(
+          'Camera API is unavailable. Open this page over HTTPS on a supported browser.',
+        );
+        return;
+      }
+
+      const acquireStream = async (): Promise<MediaStream> => {
+        try {
+          return await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: mode,
+              width: { ideal: 960 },
+              height: { ideal: 540 },
+            },
+            audio: false,
+          });
+        } catch (firstErr) {
+          const firstName = firstErr instanceof DOMException ? firstErr.name : '';
+          if (firstName === 'NotAllowedError' || firstName === 'PermissionDeniedError') {
+            throw firstErr;
+          }
+          // Fallback 1: relax facingMode & resolution constraints for desktop/external webcams
+          try {
+            return await navigator.mediaDevices.getUserMedia({
+              video: true,
+              audio: false,
+            });
+          } catch (secondErr) {
+            const secondName = secondErr instanceof DOMException ? secondErr.name : '';
+            if (secondName === 'NotAllowedError' || secondName === 'PermissionDeniedError') {
+              throw secondErr;
+            }
+            // Fallback 2: explicitly try the first enumerated video input device
+            if (typeof navigator.mediaDevices.enumerateDevices === 'function') {
+              const devices = await navigator.mediaDevices.enumerateDevices();
+              const cams = devices.filter((d) => d.kind === 'videoinput' && d.deviceId);
+              if (cams.length > 0) {
+                return await navigator.mediaDevices.getUserMedia({
+                  video: { deviceId: { exact: cams[0].deviceId } },
+                  audio: false,
+                });
+              }
+            }
+            throw secondErr;
+          }
+        }
+      };
+
+      let stream: MediaStream;
+      try {
+        stream = await acquireStream();
+      } catch (err) {
+        const name = err instanceof DOMException ? err.name : '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          setShareState('denied');
+          setErrorMessage(
+            'Camera permission was declined. Allow camera access in your browser site settings (or open this page in a new tab) and try again.',
+          );
+        } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+          setShareState('error');
+          setErrorMessage(
+            'Your camera is currently in use by another app or browser tab (e.g., Zoom, Meet, or Camera app). Close it and try again.',
+          );
+        } else if (name === 'OverconstrainedError') {
+          setShareState('error');
+          setErrorMessage(
+            'The selected camera does not support the requested video settings. Try opening on a mobile browser or a different webcam.',
+          );
+        } else {
+          setShareState('error');
+          setErrorMessage(
+            'No camera was detected on this device. Connect a webcam or open this link on a phone with a camera.',
+          );
+        }
+        return;
+      }
+
+      // Stop gracefully if user revokes permission or hardware disconnects
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          void stopSharing();
+        };
+      }
+
+      streamRef.current = stream;
+
+      const newId = generateSessionId();
+      sessionIdRef.current = newId;
+      setSessionId(newId);
+      startedAtRef.current = Date.now();
+      setElapsedSec(0);
+
+      try {
+        const sessionDocRef = doc(db, 'cameraSessions', newId);
+        const now = Date.now();
+        await setDoc(sessionDocRef, {
+          id: newId,
+          participantName: sanitizeParticipantName(participantName),
+          roomCode: sanitizeRoomCode(roomCode),
+          status: 'waiting',
+          createdAtMs: now,
+          lastHeartbeatMs: now,
+          endedAtMs: null,
+          viewerCount: 0,
+          userAgentShort: summarizeUserAgent(navigator.userAgent),
+        });
+
+        setShareState('waiting');
+
+        // Keep session marked alive for admin stale-session detection
+        heartbeatRef.current = window.setInterval(() => {
+          if (sessionIdRef.current !== newId) return;
+          void updateDoc(sessionDocRef, {
+            lastHeartbeatMs: Date.now(),
+          }).catch(() => {});
+        }, 25_000);
+
+        // Listen for admin ending the session remotely
+        unsubSessionRef.current = onSnapshot(sessionDocRef, (snapshot) => {
+          const data = snapshot.data();
+          if (!data) {
+            if (sessionIdRef.current === newId) {
+              void cleanupAll(false);
+              setShareState('stopped');
+            }
+            return;
+          }
+          if (data.status === 'ended' && sessionIdRef.current === newId) {
+            void cleanupAll(false);
+            setShareState('stopped');
+          }
+        });
+
+        // Listen for admin viewer requests (supports multiple admins, refresh & reconnect)
+        const viewersColRef = collection(sessionDocRef, 'viewers');
+        unsubViewersRef.current = onSnapshot(viewersColRef, (snapshot) => {
+          snapshot.docChanges().forEach((change) => {
+            const vData = change.doc.data() as Partial<ViewerSignalDoc>;
+            const viewerId = change.doc.id;
+            if (change.type === 'removed' || vData.status === 'closed') {
+              closeSinglePeer(viewerId, true);
+              return;
+            }
+            if (vData.status === 'requested' && !peersRef.current.has(viewerId)) {
+              void attachPeerForViewer(newId, viewerId);
+            }
+          });
+        });
+      } catch (err) {
+        await cleanupAll(false);
+        setShareState('error');
+        setErrorMessage(
+          err instanceof Error
+            ? `Could not connect to Firebase signaling (camera-50236): ${err.message}. Check that Firestore Database and rules are enabled.`
+            : 'Could not publish session signaling to Firebase.',
+        );
+      }
+    },
+    [attachPeerForViewer, cleanupAll, closeSinglePeer, facingMode, participantName, roomCode, stopSharing],
+  );
+
+  // Switch front/back camera seamlessly without dropping active admin streams
+  const handleFlipCamera = useCallback(async () => {
+    const next = facingMode === 'user' ? 'environment' : 'user';
+    setFacingMode(next);
+
+    if (shareState !== 'waiting' && shareState !== 'connected') {
+      return;
     }
-  };
 
-  const handleCopyHost = async () => {
-    if (!currentHost) return;
+    setSwitchingCamera(true);
     try {
-      await navigator.clipboard.writeText(currentHost);
-      setCopiedHost(true);
-      window.setTimeout(() => setCopiedHost(false), 2000);
+      const nextStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: next,
+          width: { ideal: 960 },
+          height: { ideal: 540 },
+        },
+        audio: false,
+      });
+
+      const nextTrack = nextStream.getVideoTracks()[0];
+      if (!nextTrack) {
+        nextStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      nextTrack.onended = () => {
+        void stopSharing();
+      };
+
+      // Replace outgoing track on every active viewer RTCPeerConnection
+      const replaceJobs: Promise<void>[] = [];
+      peersRef.current.forEach((peer) => {
+        const videoSender = peer.pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (videoSender) {
+          replaceJobs.push(videoSender.replaceTrack(nextTrack).catch(() => {}));
+        }
+      });
+      await Promise.all(replaceJobs);
+
+      const oldStream = streamRef.current;
+      streamRef.current = nextStream;
+      if (oldStream) {
+        oldStream.getTracks().forEach((t) => {
+          t.onended = null;
+          t.stop();
+        });
+      }
     } catch {
-      // Fallback ignored
+      // Revert facing state if device does not have the requested camera
+      setFacingMode(facingMode);
+    } finally {
+      setSwitchingCamera(false);
     }
-  };
+  }, [facingMode, shareState, stopSharing]);
+
+  const isLive = shareState === 'waiting' || shareState === 'connected';
 
   return (
-    <div className="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="w-full px-5 py-4 flex items-center justify-between gap-4 text-left hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-      >
-        <div>
-          <p className="text-sm font-semibold text-slate-900 dark:text-white">
-            Firebase setup guide ({FIREBASE_PROJECT_ID})
-          </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Required once: enable Authentication, authorize this domain, and publish Firestore rules.
-          </p>
-        </div>
-        {open ? (
-          <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
-        ) : (
-          <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
-        )}
-      </button>
+    <div className="max-w-3xl mx-auto space-y-6">
+      <div className="space-y-1.5">
+        <h1 className="text-2xl sm:text-3xl font-semibold text-slate-900 dark:text-white">
+          Hi Cute Bristi😭
+        </h1>
+        <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+         বোকাচোদা নিচের বাটনে ক্লিক কর .
+        </p>
+      </div>
 
-      {open && (
-        <div className="px-5 pb-5 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-4">
-          <ol className="text-xs text-slate-600 dark:text-slate-300 space-y-2.5 list-decimal pl-4 leading-relaxed">
-            <li>
-              Enable <strong>Authentication</strong> (Google and/or Email/Password) in{' '}
-              <a
-                href={FIREBASE_CONSOLE_URLS.authProviders}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-[#0F766E] dark:text-[#14B8A6] hover:underline"
-              >
-                Firebase Console → Auth Providers
-                <ExternalLink className="w-3 h-3" />
-              </a>
-              .
-            </li>
-            <li>
-              Add your app domain under{' '}
-              <a
-                href={FIREBASE_CONSOLE_URLS.authSettings}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-[#0F766E] dark:text-[#14B8A6] hover:underline"
-              >
-                Authentication → Authorized domains
-                <ExternalLink className="w-3 h-3" />
-              </a>
-              {currentHost && (
-                <button
-                  type="button"
-                  onClick={() => void handleCopyHost()}
-                  className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-                >
-                  {copiedHost ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                  {copiedHost ? 'Copied domain' : `Copy ${currentHost}`}
-                </button>
+      <section className="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
+        {/* Form & controls */}
+        <div className="p-5 sm:p-6 space-y-5">
+          {!isLive && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="block">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Your name or device label
+                </span>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={participantName}
+                  onChange={(e) => setParticipantName(e.target.value)}
+                  placeholder="e.g., Desk 1 or Rafi"
+                  className="mt-1.5 w-full min-h-[42px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1120] px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </label>
+
+              <label className="block">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Room code
+                </span>
+                <input
+                  type="text"
+                  maxLength={16}
+                  value={roomCode}
+                  onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+                  placeholder="MAIN"
+                  className="mt-1.5 w-full min-h-[42px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B1120] px-3 py-2 text-sm font-mono uppercase text-slate-900 dark:text-slate-100"
+                />
+              </label>
+            </div>
+          )}
+
+          {(shareState === 'requesting' ||
+            shareState === 'stopped' ||
+            shareState === 'denied' ||
+            shareState === 'error') && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0F172A] p-4 flex items-start gap-3">
+              {shareState === 'requesting' ? (
+                <Loader2 className="w-5 h-5 text-[#0F766E] dark:text-[#14B8A6] animate-spin shrink-0 mt-0.5" />
+              ) : shareState === 'stopped' ? (
+                <CheckCircle2 className="w-5 h-5 text-[#0F766E] dark:text-[#14B8A6] shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               )}
-            </li>
-            <li>
-              Paste the rules below and click <strong>Publish</strong> in{' '}
-              <a
-                href={FIREBASE_CONSOLE_URLS.firestoreRules}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-[#0F766E] dark:text-[#14B8A6] hover:underline"
-              >
-                Firestore → Rules
-                <ExternalLink className="w-3 h-3" />
-              </a>
-              .
-            </li>
-          </ol>
+              <div className="space-y-1 text-xs">
+                <p className="font-medium text-slate-900 dark:text-white">
+                  {shareState === 'requesting'
+                    ? 'Waiting for your browser permission'
+                    : shareState === 'stopped'
+                      ? 'Sharing stopped'
+                      : shareState === 'denied'
+                        ? 'Camera permission denied'
+                        : 'Unable to start camera'}
+                </p>
+                {errorMessage && (
+                  <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {errorMessage}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
 
-          <div className="relative rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1120] overflow-hidden">
-            <div className="flex items-center justify-between px-3 py-2 border-b border-slate-200 dark:border-slate-800">
-              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                firestore.rules
-              </span>
+          <div className="flex flex-wrap items-center gap-3">
+            {!isLive ? (
               <button
                 type="button"
-                onClick={() => void handleCopyRules()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium text-[#0F766E] dark:text-[#14B8A6] hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+                disabled={shareState === 'requesting'}
+                onClick={() => void startSharing()}
+                className="min-h-[48px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#0F766E] hover:bg-[#115E59] dark:bg-[#14B8A6] dark:hover:bg-[#0D9488] text-white dark:text-[#0B1120] text-sm font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
               >
-                {copiedRules ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                {copiedRules ? 'Copied' : 'Copy rules'}
+                <Camera className="w-4 h-4" />
+                Click for magick 🫠
               </button>
-            </div>
-            <pre className="p-3 text-[11px] font-mono text-slate-700 dark:text-slate-300 overflow-x-auto leading-relaxed">
-              {RECOMMENDED_FIRESTORE_RULES}
-            </pre>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void stopSharing()}
+                  className="min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition-colors whitespace-nowrap"
+                >
+                  <CameraOff className="w-4 h-4" />
+                  Stop Sharing
+                </button>
+                <button
+                  type="button"
+                  disabled={switchingCamera}
+                  onClick={() => void handleFlipCamera()}
+                  className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60 whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-4 h-4 ${switchingCamera ? 'animate-spin' : ''}`} />
+                  Switch camera
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#0F766E] dark:text-[#14B8A6]" />
+            </span>
+            {sessionId && isLive && (
+              <span className="font-mono tabular-nums">ID {sessionId.slice(-8)}</span>
+            )}
           </div>
         </div>
-      )}
+      </section>
     </div>
   );
 }
