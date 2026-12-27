@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Camera, Moon, Shield, Sun } from 'lucide-react';
+import { Moon, Shield, Sun } from 'lucide-react';
 import { isInitialAdminRoute } from './utils/sessionUtils';
 import { UserCheckInView } from './components/UserCheckInView';
 import { AdminPanelView } from './components/AdminPanelView';
@@ -46,7 +46,7 @@ export default function App() {
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
             <span className="w-7 h-7 rounded-lg bg-[#0F766E] dark:bg-[#14B8A6] text-white dark:text-[#0B1120] flex items-center justify-center">
-              {isAdminRoute ? <Shield className="w-4 h-" /> }
+              {isAdminRoute ? <Shield className="w-4 h-4" /> : null}
             </span>
             <span className="font-semibold text-sm tracking-tight">
               {isAdminRoute ? 'LiveCam Admin' : 'Magick'}
