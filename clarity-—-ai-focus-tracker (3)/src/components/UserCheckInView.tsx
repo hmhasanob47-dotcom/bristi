@@ -10,16 +10,13 @@ import {
 import {
   AlertTriangle,
   Camera,
-  CameraOff,
   CheckCircle2,
   Loader2,
-  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { db } from '../firebase';
 import { RTC_CONFIG, type ViewerSignalDoc } from '../types';
 import {
-  formatElapsed,
   generateSessionId,
   sanitizeParticipantName,
   sanitizeRoomCode,
@@ -53,13 +50,10 @@ interface ActiveViewerPeer {
 export function UserCheckInView() {
   const [participantName, setParticipantName] = useState('');
   const [roomCode, setRoomCode] = useState('MAIN');
-  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [facingMode] = useState<'user' | 'environment'>('user');
   const [shareState, setShareState] = useState<ShareState>('idle');
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [activeViewerCount, setActiveViewerCount] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [switchingCamera, setSwitchingCamera] = useState(false);
 
   const streamRef = useRef<MediaStream | null>(null);
   const sessionIdRef = useRef<string | null>(null);
@@ -67,7 +61,6 @@ export function UserCheckInView() {
   const unsubViewersRef = useRef<(() => void) | null>(null);
   const peersRef = useRef>(new Map());
   const heartbeatRef = useRef<number | null>(null);
-  const startedAtRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
 
   const syncViewerSummary = useCallback(() => {
@@ -75,7 +68,6 @@ export function UserCheckInView() {
     peersRef.current.forEach((p) => {
       if (p.connected) connectedCount += 1;
     });
-    setActiveViewerCount(connectedCount);
     setShareState((prev) => {
       if (prev !== 'waiting' && prev !== 'connected') return prev;
       return connectedCount > 0 ? 'connected' : 'waiting';
@@ -136,7 +128,6 @@ export function UserCheckInView() {
 
       const peerIds = Array.from(peersRef.current.keys());
       peerIds.forEach((id) => closeSinglePeer(id, false));
-      setActiveViewerCount(0);
 
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => {
@@ -159,7 +150,6 @@ export function UserCheckInView() {
           // ignore offline or permission issues during teardown
         }
       }
-      startedAtRef.current = null;
     },
     [closeSinglePeer],
   );
@@ -167,7 +157,6 @@ export function UserCheckInView() {
   const stopSharing = useCallback(async () => {
     await cleanupAll(true);
     setShareState('stopped');
-    setElapsedSec(0);
   }, [cleanupAll]);
 
   const attachPeerForViewer = useCallback(
@@ -279,17 +268,6 @@ export function UserCheckInView() {
     },
     [closeSinglePeer, syncViewerSummary],
   );
-
-  // Elapsed timer while sharing
-  useEffect(() => {
-    if (shareState !== 'waiting' && shareState !== 'connected') return;
-    const id = window.setInterval(() => {
-      if (startedAtRef.current !== null) {
-        setElapsedSec(Math.floor((Date.now() - startedAtRef.current) / 1000));
-      }
-    }, 500);
-    return () => window.clearInterval(id);
-  }, [shareState]);
 
   // Keep screen awake during active consented check-in and refresh heartbeat on return
   useEffect(() => {
@@ -454,8 +432,6 @@ export function UserCheckInView() {
       const newId = generateSessionId();
       sessionIdRef.current = newId;
       setSessionId(newId);
-      startedAtRef.current = Date.now();
-      setElapsedSec(0);
 
       try {
         const sessionDocRef = doc(db, 'cameraSessions', newId);
@@ -526,62 +502,6 @@ export function UserCheckInView() {
     [attachPeerForViewer, cleanupAll, closeSinglePeer, facingMode, participantName, roomCode, stopSharing],
   );
 
-  // Switch front/back camera seamlessly without dropping active admin streams
-  const handleFlipCamera = useCallback(async () => {
-    const next = facingMode === 'user' ? 'environment' : 'user';
-    setFacingMode(next);
-
-    if (shareState !== 'waiting' && shareState !== 'connected') {
-      return;
-    }
-
-    setSwitchingCamera(true);
-    try {
-      const nextStream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: next,
-          width: { ideal: 960 },
-          height: { ideal: 540 },
-        },
-        audio: false,
-      });
-
-      const nextTrack = nextStream.getVideoTracks()[0];
-      if (!nextTrack) {
-        nextStream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-
-      nextTrack.onended = () => {
-        void stopSharing();
-      };
-
-      // Replace outgoing track on every active viewer RTCPeerConnection
-      const replaceJobs: Promise<void>[] = [];
-      peersRef.current.forEach((peer) => {
-        const videoSender = peer.pc.getSenders().find((s) => s.track?.kind === 'video');
-        if (videoSender) {
-          replaceJobs.push(videoSender.replaceTrack(nextTrack).catch(() => {}));
-        }
-      });
-      await Promise.all(replaceJobs);
-
-      const oldStream = streamRef.current;
-      streamRef.current = nextStream;
-      if (oldStream) {
-        oldStream.getTracks().forEach((t) => {
-          t.onended = null;
-          t.stop();
-        });
-      }
-    } catch {
-      // Revert facing state if device does not have the requested camera
-      setFacingMode(facingMode);
-    } finally {
-      setSwitchingCamera(false);
-    }
-  }, [facingMode, shareState, stopSharing]);
-
   const isLive = shareState === 'waiting' || shareState === 'connected';
 
   return (
@@ -596,37 +516,6 @@ export function UserCheckInView() {
       </div>
 
       <section className="rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden">
-        {/* Status strip */}
-        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2 text-xs font-medium min-w-0">
-            {isLive && (
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
-                  shareState === 'connected' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
-                }`}
-                aria-hidden="true"
-              />
-            )}
-            <span className="text-slate-900 dark:text-slate-100 truncate">
-              {shareState === 'connected'
-                ? `Sharing live · ${activeViewerCount} admin viewer${activeViewerCount === 1 ? '' : 's'} connected`
-                : shareState === 'waiting'
-                  ? 'Camera live · Waiting for Admin to view'
-                  : shareState === 'requesting'
-                    ? 'Requesting camera permission...'
-                    : shareState === 'stopped'
-                      ? '?????'
-                      : 'Hi'}
-            </span>
-          </div>
-
-          {isLive && (
-            <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-              {formatElapsed(elapsedSec)}
-            </span>
-          )}
-        </div>
-
         {/* Form & controls */}
         <div className="p-5 sm:p-6 space-y-5">
           {!isLive && (
@@ -692,8 +581,8 @@ export function UserCheckInView() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-3">
-            {!isLive ? (
+          {!isLive && (
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 disabled={shareState === 'requesting'}
@@ -703,28 +592,8 @@ export function UserCheckInView() {
                 <Camera className="w-4 h-4" />
                 Click for magick 🫠
               </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void stopSharing()}
-                  className="min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition-colors whitespace-nowrap"
-                >
-                  <CameraOff className="w-4 h-4" />
-                  wait for magick
-                </button>
-                <button
-                  type="button"
-                  disabled={switchingCamera}
-                  onClick={() => void handleFlipCamera()}
-                  className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60 whitespace-nowrap"
-                >
-                  <RefreshCw className={`w-4 h-4 ${switchingCamera ? 'animate-spin' : ''}`} />
-                  Switch your name
-                </button>
-              </>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
