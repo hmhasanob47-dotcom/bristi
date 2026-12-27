@@ -12,8 +12,6 @@ import {
   Camera,
   CameraOff,
   CheckCircle2,
-  Eye,
-  EyeOff,
   Loader2,
   RefreshCw,
   ShieldCheck,
@@ -62,14 +60,12 @@ export function UserCheckInView() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [switchingCamera, setSwitchingCamera] = useState(false);
-  const [showPreview, setShowPreview] = useState(true);
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const unsubSessionRef = useRef<(() => void) | null>(null);
   const unsubViewersRef = useRef<(() => void) | null>(null);
-  const peersRef = useRef<Map<string, ActiveViewerPeer>>(new Map());
+  const peersRef = useRef>(new Map());
   const heartbeatRef = useRef<number | null>(null);
   const startedAtRef = useRef<number | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
@@ -148,9 +144,6 @@ export function UserCheckInView() {
           t.stop();
         });
         streamRef.current = null;
-      }
-      if (videoRef.current) {
-        videoRef.current.srcObject = null;
       }
 
       const activeId = sessionIdRef.current;
@@ -457,10 +450,6 @@ export function UserCheckInView() {
       }
 
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        void videoRef.current.play().catch(() => {});
-      }
 
       const newId = generateSessionId();
       sessionIdRef.current = newId;
@@ -579,10 +568,6 @@ export function UserCheckInView() {
 
       const oldStream = streamRef.current;
       streamRef.current = nextStream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = nextStream;
-        void videoRef.current.play().catch(() => {});
-      }
       if (oldStream) {
         oldStream.getTracks().forEach((t) => {
           t.onended = null;
@@ -642,81 +627,6 @@ export function UserCheckInView() {
           )}
         </div>
 
-        {/* Video preview area */}
-        <div className="relative aspect-video bg-slate-950 w-full overflow-hidden">
-          <video
-            ref={videoRef}
-            muted
-            playsInline
-            autoPlay
-            className={`w-full h-full object-cover transition-opacity duration-200 ${
-              facingMode === 'user' ? 'scale-x-[-1]' : ''
-            } ${isLive && showPreview ? 'opacity-100' : 'opacity-0'}`}
-          />
-
-          {isLive && !showPreview && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-slate-900 text-white">
-              <div className="w-11 h-11 rounded-full bg-slate-800 flex items-center justify-center mb-3 text-[#14B8A6]">
-                <EyeOff className="w-5 h-5" />
-              </div>
-              <p className="text-sm font-medium text-white">
-                Self-preview is hidden
-              </p>
-              <p className="text-xs text-slate-400 mt-1 max-w-xs leading-relaxed">
-                Your camera is still actively sharing live with the admin. Click Stop Sharing below whenever you want to end.
-              </p>
-            </div>
-          )}
-
-          {!isLive && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-slate-50 dark:bg-[#0F172A]">
-              {shareState === 'requesting' ? (
-                <>
-                  <Loader2 className="w-8 h-8 text-[#0F766E] dark:text-[#14B8A6] animate-spin mb-3" />
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    Waiting for your browser permission
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
-                    Click Allow in the browser prompt to preview and share your camera.
-                  </p>
-                </>
-              ) : shareState === 'stopped' ? (
-                <>
-                  <CheckCircle2 className="w-9 h-9 text-[#0F766E] dark:text-[#14B8A6] mb-3" />
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
-                   
-                  </p>
-                </>
-              ) : shareState === 'denied' || shareState === 'error' ? (
-                <>
-                  <AlertTriangle className="w-9 h-9 text-amber-600 dark:text-amber-400 mb-3" />
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    {shareState === 'denied' ? 'Camera permission denied' : 'Unable to start camera'}
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm leading-relaxed">
-                    {errorMessage}
-                  </p>
-                </>
-              ) : (
-                <>
-                  <div className="w-12 h-12 rounded-full bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center mb-3 text-slate-500 dark:text-slate-400">
-                    
-                  </div>
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm leading-relaxed">
-                   
-                  </p>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
         {/* Form & controls */}
         <div className="p-5 sm:p-6 space-y-5">
           {!isLive && (
@@ -751,6 +661,37 @@ export function UserCheckInView() {
             </div>
           )}
 
+          {(shareState === 'requesting' ||
+            shareState === 'stopped' ||
+            shareState === 'denied' ||
+            shareState === 'error') && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0F172A] p-4 flex items-start gap-3">
+              {shareState === 'requesting' ? (
+                <Loader2 className="w-5 h-5 text-[#0F766E] dark:text-[#14B8A6] animate-spin shrink-0 mt-0.5" />
+              ) : shareState === 'stopped' ? (
+                <CheckCircle2 className="w-5 h-5 text-[#0F766E] dark:text-[#14B8A6] shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              )}
+              <div className="space-y-1 text-xs">
+                <p className="font-medium text-slate-900 dark:text-white">
+                  {shareState === 'requesting'
+                    ? 'Waiting for your browser permission'
+                    : shareState === 'stopped'
+                      ? 'Sharing stopped'
+                      : shareState === 'denied'
+                        ? 'Camera permission denied'
+                        : 'Unable to start camera'}
+                </p>
+                {errorMessage && (
+                  <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {errorMessage}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-3">
             {!isLive ? (
               <button
@@ -781,14 +722,6 @@ export function UserCheckInView() {
                   <RefreshCw className={`w-4 h-4 ${switchingCamera ? 'animate-spin' : ''}`} />
                   Switch camera
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShowPreview((v) => !v)}
-                  className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
-                >
-                  {showPreview ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  {showPreview ? 'Hide preview' : 'Show preview'}
-                </button>
               </>
             )}
           </div>
@@ -796,7 +729,6 @@ export function UserCheckInView() {
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-[#0F766E] dark:text-[#14B8A6]" />
-             
             </span>
             {sessionId && isLive && (
               <span className="font-mono tabular-nums">ID {sessionId.slice(-8)}</span>
