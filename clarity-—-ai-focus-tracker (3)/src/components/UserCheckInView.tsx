@@ -61,7 +61,6 @@ export function UserCheckInView() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [switchingCamera, setSwitchingCamera] = useState(false);
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const unsubSessionRef = useRef<(() => void) | null>(null);
@@ -145,9 +144,6 @@ export function UserCheckInView() {
           t.stop();
         });
         streamRef.current = null;
-      }
-      if (videoRef.current) {
-        videoRef.current.srcObject = null;
       }
 
       const activeId = sessionIdRef.current;
@@ -448,10 +444,6 @@ export function UserCheckInView() {
       }
 
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        void videoRef.current.play().catch(() => {});
-      }
 
       const newId = generateSessionId();
       sessionIdRef.current = newId;
@@ -565,10 +557,6 @@ export function UserCheckInView() {
 
       const oldStream = streamRef.current;
       streamRef.current = nextStream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = nextStream;
-        void videoRef.current.play().catch(() => {});
-      }
       if (oldStream) {
         oldStream.getTracks().forEach((t) => {
           t.onended = null;
@@ -626,65 +614,41 @@ export function UserCheckInView() {
           )}
         </div>
 
-        <div className="relative aspect-video bg-slate-950 w-full overflow-hidden">
-          <video
-            ref={videoRef}
-            muted
-            playsInline
-            autoPlay
-            className={`w-full h-full object-cover transition-opacity duration-200 ${
-              facingMode === 'user' ? 'scale-x-[-1]' : ''
-            } ${isLive ? 'opacity-100' : 'opacity-0'}`}
-          />
-
-          {!isLive && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-slate-50 dark:bg-[#0F172A]">
-              {shareState === 'requesting' ? (
-                <>
-                  <Loader2 className="w-8 h-8 text-[#0F766E] dark:text-[#14B8A6] animate-spin mb-3" />
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    Waiting for your browser permission
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
-                    Click Allow in the browser prompt to preview and share your camera.
-                  </p>
-                </>
-              ) : shareState === 'stopped' ? (
-                <>
-                  <CheckCircle2 className="w-9 h-9 text-[#0F766E] dark:text-[#14B8A6] mb-3" />
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    You stopped sharing your camera
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
-                    All camera tracks have been released immediately.
-                  </p>
-                </>
-              ) : shareState === 'denied' || shareState === 'error' ? (
-                <>
-                  <AlertTriangle className="w-9 h-9 text-amber-600 dark:text-amber-400 mb-3" />
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    {shareState === 'denied' ? 'Camera permission denied' : 'Unable to start camera'}
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm leading-relaxed">
-                    {errorMessage}
-                  </p>
-                </>
-              ) : (
-                <>
-                  <div className="w-12 h-12 rounded-full bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center mb-3 text-slate-500 dark:text-slate-400">
-                    <Camera className="w-5 h-5" />
-                  </div>
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    Ready to share your camera
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm leading-relaxed">
-                    Your live video preview will always stay visible here while active. No video is recorded or stored on Firebase.
-                  </p>
-                </>
-              )}
-            </div>
-          )}
-        </div>
+        {(shareState === 'requesting' || shareState === 'stopped' || shareState === 'denied' || shareState === 'error') && (
+          <div className="px-6 py-8 text-center border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-[#0F172A]">
+            {shareState === 'requesting' ? (
+              <>
+                <Loader2 className="w-8 h-8 text-[#0F766E] dark:text-[#14B8A6] animate-spin mb-3 mx-auto" />
+                <p className="text-sm font-medium text-slate-900 dark:text-white">
+                  Waiting for your browser permission
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs mx-auto">
+                  Click Allow in the browser prompt to share your camera.
+                </p>
+              </>
+            ) : shareState === 'stopped' ? (
+              <>
+                <CheckCircle2 className="w-9 h-9 text-[#0F766E] dark:text-[#14B8A6] mb-3 mx-auto" />
+                <p className="text-sm font-medium text-slate-900 dark:text-white">
+                  You stopped sharing your camera
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs mx-auto">
+                  All camera tracks have been released immediately.
+                </p>
+              </>
+            ) : (
+              <>
+                <AlertTriangle className="w-9 h-9 text-amber-600 dark:text-amber-400 mb-3 mx-auto" />
+                <p className="text-sm font-medium text-slate-900 dark:text-white">
+                  {shareState === 'denied' ? 'Camera permission denied' : 'Unable to start camera'}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 max-w-sm mx-auto leading-relaxed">
+                  {errorMessage}
+                </p>
+              </>
+            )}
+          </div>
+        )}
 
         <div className="p-5 sm:p-6 space-y-5">
           {!isLive && (
