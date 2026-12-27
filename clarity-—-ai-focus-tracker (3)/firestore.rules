@@ -1,0 +1,186 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared hardened helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserSettings(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'theme',
+          'dailyGoalMinutes',
+          'alertSound',
+          'voiceAlertEnabled',
+          'vibrationEnabled',
+          'muted',
+          'sensitivity',
+          'eyeClosureDurationSec',
+          'faceAwayGraceSec',
+          'alertCooldownSec',
+          'powerMode',
+          'showLandmarks',
+          'pauseWhenHidden',
+          'notificationsEnabled',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'theme',
+          'dailyGoalMinutes',
+          'alertSound',
+          'voiceAlertEnabled',
+          'vibrationEnabled',
+          'muted',
+          'sensitivity',
+          'eyeClosureDurationSec',
+          'faceAwayGraceSec',
+          'alertCooldownSec',
+          'powerMode',
+          'showLandmarks',
+          'pauseWhenHidden',
+          'notificationsEnabled',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.theme is string && data.theme in ['light', 'dark', 'system']
+        && data.dailyGoalMinutes is number && data.dailyGoalMinutes >= 10 && data.dailyGoalMinutes <= 720
+        && data.alertSound is string && data.alertSound in ['chime', 'bell', 'gong', 'pulse', 'voice-only']
+        && data.voiceAlertEnabled is bool
+        && data.vibrationEnabled is bool
+        && data.muted is bool
+        && data.sensitivity is string && data.sensitivity in ['low', 'balanced', 'high']
+        && data.eyeClosureDurationSec is number && data.eyeClosureDurationSec >= 0.8 && data.eyeClosureDurationSec <= 10.0
+        && data.faceAwayGraceSec is number && data.faceAwayGraceSec >= 2 && data.faceAwayGraceSec <= 60
+        && data.alertCooldownSec is number && data.alertCooldownSec >= 3 && data.alertCooldownSec <= 120
+        && data.powerMode is string && data.powerMode in ['eco', 'balanced', 'high']
+        && data.showLandmarks is bool
+        && data.pauseWhenHidden is bool
+        && data.notificationsEnabled is bool
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidFocusSession(data, userId, sessionId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'category',
+          'plannedMinutes',
+          'durationSeconds',
+          'status',
+          'eyeClosureAlerts',
+          'faceAwayAlerts',
+          'totalAlerts',
+          'cameraUsed',
+          'startedAtMs',
+          'endedAtMs',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'category',
+          'plannedMinutes',
+          'durationSeconds',
+          'status',
+          'eyeClosureAlerts',
+          'faceAwayAlerts',
+          'totalAlerts',
+          'cameraUsed',
+          'startedAtMs',
+          'endedAtMs',
+          'createdAt'
+        ])
+        && data.id is string && data.id == sessionId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.category is string && data.category in ['studying', 'reading', 'work', 'writing', 'other']
+        && data.plannedMinutes is number && data.plannedMinutes >= 1 && data.plannedMinutes <= 240
+        && data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 28800
+        && data.status is string && data.status in ['completed', 'stopped']
+        && data.eyeClosureAlerts is number && data.eyeClosureAlerts >= 0 && data.eyeClosureAlerts <= 500
+        && data.faceAwayAlerts is number && data.faceAwayAlerts >= 0 && data.faceAwayAlerts <= 500
+        && data.totalAlerts is number && data.totalAlerts >= 0 && data.totalAlerts <= 1000
+        && data.totalAlerts == data.eyeClosureAlerts + data.faceAwayAlerts
+        && data.cameraUsed is bool
+        && data.startedAtMs is number && data.startedAtMs >= 1577836800000 && data.startedAtMs <= 4102444800000
+        && data.endedAtMs is number && data.endedAtMs >= data.startedAtMs && data.endedAtMs <= 4102444800000
+        && data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    // Per-user private settings document (no PII stored)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserSettings(incoming(), userId);
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserSettings(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'theme',
+          'dailyGoalMinutes',
+          'alertSound',
+          'voiceAlertEnabled',
+          'vibrationEnabled',
+          'muted',
+          'sensitivity',
+          'eyeClosureDurationSec',
+          'faceAwayGraceSec',
+          'alertCooldownSec',
+          'powerMode',
+          'showLandmarks',
+          'pauseWhenHidden',
+          'notificationsEnabled',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Per-user focus session history subcollection
+      match /sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(sessionId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isValidFocusSession(incoming(), userId, sessionId);
+        // Terminal session records cannot be mutated once saved
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(sessionId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

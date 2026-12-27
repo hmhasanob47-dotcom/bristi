@@ -1,0 +1,171 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Per-user focus, alert, camera, and theme preferences without storing PII.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "system"]
+        },
+        "dailyGoalMinutes": {
+          "type": "number"
+        },
+        "alertSound": {
+          "type": "string",
+          "enum": ["chime", "bell", "gong", "pulse", "voice-only"]
+        },
+        "voiceAlertEnabled": {
+          "type": "boolean"
+        },
+        "vibrationEnabled": {
+          "type": "boolean"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "sensitivity": {
+          "type": "string",
+          "enum": ["low", "balanced", "high"]
+        },
+        "eyeClosureDurationSec": {
+          "type": "number"
+        },
+        "faceAwayGraceSec": {
+          "type": "number"
+        },
+        "alertCooldownSec": {
+          "type": "number"
+        },
+        "powerMode": {
+          "type": "string",
+          "enum": ["eco", "balanced", "high"]
+        },
+        "showLandmarks": {
+          "type": "boolean"
+        },
+        "pauseWhenHidden": {
+          "type": "boolean"
+        },
+        "notificationsEnabled": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "theme",
+        "dailyGoalMinutes",
+        "alertSound",
+        "voiceAlertEnabled",
+        "vibrationEnabled",
+        "muted",
+        "sensitivity",
+        "eyeClosureDurationSec",
+        "faceAwayGraceSec",
+        "alertCooldownSec",
+        "powerMode",
+        "showLandmarks",
+        "pauseWhenHidden",
+        "notificationsEnabled",
+        "updatedAt"
+      ]
+    },
+    "FocusSession": {
+      "title": "FocusSession",
+      "description": "Completed or stopped focus session telemetry stored privately per user. No video or image frames are ever stored.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["studying", "reading", "work", "writing", "other"]
+        },
+        "plannedMinutes": {
+          "type": "number"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "stopped"]
+        },
+        "eyeClosureAlerts": {
+          "type": "number"
+        },
+        "faceAwayAlerts": {
+          "type": "number"
+        },
+        "totalAlerts": {
+          "type": "number"
+        },
+        "cameraUsed": {
+          "type": "boolean"
+        },
+        "startedAtMs": {
+          "type": "number"
+        },
+        "endedAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "category",
+        "plannedMinutes",
+        "durationSeconds",
+        "status",
+        "eyeClosureAlerts",
+        "faceAwayAlerts",
+        "totalAlerts",
+        "cameraUsed",
+        "startedAtMs",
+        "endedAtMs",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Private user settings and preferences document owned exclusively by userId."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/FocusSession" },
+      "description": "Subcollection of private focus session history entries owned exclusively by userId."
+    }
+  }
+}

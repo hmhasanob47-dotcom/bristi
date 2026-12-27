@@ -1,0 +1,949 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LiveCam Admin — Standalone Viewer</title>
+  <style>
+    :root {
+      --bg: #f8f9fa;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #0f766e;
+      --accent-hover: #115e59;
+      --danger: #dc2626;
+      --ok: #10b981;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      height: 56px;
+      padding: 0 20px;
+      background: rgba(255, 255, 255, 0.95);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      backdrop-filter: blur(8px);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .brand-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    main {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+    .auth-card {
+      max-width: 440px;
+      margin: 24px auto;
+      padding: 28px;
+    }
+    h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; }
+    .sub { margin: 0 0 20px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+    label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 12px; }
+    input[type="email"], input[type="password"], select {
+      width: 100%;
+      min-height: 42px;
+      margin-top: 6px;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 14px;
+      background: #fff;
+      color: var(--text);
+    }
+    select { width: auto; min-height: 38px; margin-top: 0; font-size: 12px; }
+    button {
+      cursor: pointer;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      min-height: 38px;
+      padding: 0 14px;
+      transition: background 0.15s ease;
+    }
+    button:hover { background: #f1f5f9; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-danger { color: var(--danger); border-color: #fecaca; }
+    .btn-danger:hover { background: #fef2f2; }
+    .full { width: 100%; min-height: 44px; font-weight: 600; }
+    .divider {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 16px 0;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .divider::before, .divider::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+    .alert {
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 14px;
+      font-size: 12px;
+      line-height: 1.45;
+      background: #fef2f2;
+      color: #991b1b;
+      border: 1px solid #fecaca;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .toolbar-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+    .check {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      margin: 0;
+      cursor: pointer;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 18px;
+    }
+    .tile-head {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .tile-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      min-width: 0;
+    }
+    .tile-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+      background: var(--warn);
+    }
+    .dot.live { background: var(--ok); }
+    .dot.ended { background: #94a3b8; }
+    .video-wrap {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      background: #020617;
+      overflow: hidden;
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 16px;
+      background: rgba(15, 23, 42, 0.9);
+      color: #cbd5e1;
+      font-size: 12px;
+      gap: 6px;
+    }
+    .stats-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 8px 12px;
+      background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+      color: #f8fafc;
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .tile-actions {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+    .empty {
+      padding: 56px 24px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-icon">A</div>
+      <span>LiveCam Admin</span>
+    </div>
+    <button id="signOutBtn" class="hidden" type="button">Sign out</button>
+  </header>
+
+  <main>
+    <!-- Sign-in View -->
+    <section id="authSection" class="card auth-card">
+      <h1>Admin sign in</h1>
+      <p class="sub">
+        Sign in with your Firebase account (project <strong>camera-50236</strong>) to view live WebRTC camera streams from active users.
+      </p>
+      <div id="authError" class="alert hidden" role="alert"></div>
+      <button id="googleBtn" class="btn-primary full" type="button">Continue with Google</button>
+      <div class="divider">or email sign-in</div>
+      <form id="emailForm">
+        <label>
+          Admin email
+          <input id="emailInput" type="email" required placeholder="admin@example.com" />
+        </label>
+        <label>
+          Password
+          <input id="passwordInput" type="password" required placeholder="Enter password" />
+        </label>
+        <button id="emailSubmitBtn" class="full" type="submit">Sign in with email</button>
+      </form>
+    </section>
+
+    <!-- Dashboard View -->
+    <section id="dashboardSection" class="hidden">
+      <div class="toolbar">
+        <div>
+          <h1 id="headingCount">Admin live panel</h1>
+          <p id="userLine" class="sub" style="margin-bottom:0"></p>
+        </div>
+        <button id="watchAllBtn" class="btn-primary hidden" type="button">Watch all active</button>
+      </div>
+
+      <div id="fsError" class="alert hidden" role="alert"></div>
+
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <select id="roomFilter" aria-label="Filter by room">
+            <option value="ALL">All rooms</option>
+          </select>
+          <label class="check">
+            <input id="autoWatchToggle" type="checkbox" checked />
+            Auto-view live feeds
+          </label>
+          <label class="check">
+            <input id="showEndedToggle" type="checkbox" />
+            Show ended sessions
+          </label>
+        </div>
+        <span style="font-size:12px;color:var(--muted);font-family:monospace">camera-50236</span>
+      </div>
+
+      <div id="emptyState" class="card empty">
+        <strong style="display:block;color:var(--text);margin-bottom:6px">No live camera sessions right now</strong>
+        When a participant clicks Allow &amp; Share Camera on the check-in page, their live stream appears here automatically.
+      </div>
+      <div id="grid" class="grid hidden"></div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js';
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      onAuthStateChanged,
+      signInWithEmailAndPassword,
+      signInWithPopup,
+      signOut,
+    } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
+    import {
+      addDoc,
+      collection,
+      deleteDoc,
+      doc,
+      getFirestore,
+      limit,
+      onSnapshot,
+      orderBy,
+      query,
+      setDoc,
+      updateDoc,
+    } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
+
+    const firebaseConfig = {
+      apiKey: 'AIzaSyDyzuJPQtokQYndKTj1RT9zZUnljLF59g4',
+      authDomain: 'camera-50236.firebaseapp.com',
+      projectId: 'camera-50236',
+      storageBucket: 'camera-50236.firebasestorage.app',
+      messagingSenderId: '501153296544',
+      appId: '1:501153296544:web:908c96d05ca6b2845799c5',
+      measurementId: 'G-17YZQKV6C7',
+    };
+
+    const RTC_CONFIG = {
+      iceServers: [
+        {
+          urls: [
+            'stun:stun.l.google.com:19302',
+            'stun:stun1.l.google.com:19302',
+            'stun:stun2.l.google.com:19302',
+          ],
+        },
+      ],
+      iceCandidatePoolSize: 6,
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    const authSection = document.getElementById('authSection');
+    const dashboardSection = document.getElementById('dashboardSection');
+    const signOutBtn = document.getElementById('signOutBtn');
+    const authErrorEl = document.getElementById('authError');
+    const fsErrorEl = document.getElementById('fsError');
+    const googleBtn = document.getElementById('googleBtn');
+    const emailForm = document.getElementById('emailForm');
+    const emailInput = document.getElementById('emailInput');
+    const passwordInput = document.getElementById('passwordInput');
+    const headingCount = document.getElementById('headingCount');
+    const userLine = document.getElementById('userLine');
+    const roomFilterEl = document.getElementById('roomFilter');
+    const autoWatchToggle = document.getElementById('autoWatchToggle');
+    const showEndedToggle = document.getElementById('showEndedToggle');
+    const watchAllBtn = document.getElementById('watchAllBtn');
+    const emptyState = document.getElementById('emptyState');
+    const grid = document.getElementById('grid');
+
+    let currentUser = null;
+    let unsubSessions = null;
+    let sessions = [];
+    // sessionId -> { pc, viewerId, unsubViewer, unsubCandidates, statsTimer, connState, el }
+    const tileControllers = new Map();
+
+    function showError(el, msg) {
+      if (!msg) {
+        el.textContent = '';
+        el.classList.add('hidden');
+      } else {
+        el.textContent = msg;
+        el.classList.remove('hidden');
+      }
+    }
+
+    function formatAuthErr(err) {
+      const code = err?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        return `Add "${location.hostname}" to Firebase Console -> Authentication -> Settings -> Authorized domains (camera-50236).`;
+      }
+      if (code === 'auth/operation-not-allowed') {
+        return 'Enable Google or Email/Password sign-in in Firebase Console -> Authentication -> Sign-in method.';
+      }
+      if (code === 'auth/configuration-not-found') {
+        return 'Firebase Authentication is not enabled yet in project camera-50236.';
+      }
+      return err?.message || 'Sign-in failed.';
+    }
+
+    googleBtn.addEventListener('click', async () => {
+      showError(authErrorEl, '');
+      googleBtn.disabled = true;
+      try {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        await signInWithPopup(auth, provider);
+      } catch (err) {
+        showError(authErrorEl, formatAuthErr(err));
+      } finally {
+        googleBtn.disabled = false;
+      }
+    });
+
+    emailForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      showError(authErrorEl, '');
+      try {
+        await signInWithEmailAndPassword(auth, emailInput.value.trim(), passwordInput.value);
+      } catch (err) {
+        showError(authErrorEl, formatAuthErr(err));
+      }
+    });
+
+    signOutBtn.addEventListener('click', () => signOut(auth));
+    roomFilterEl.addEventListener('change', renderGrid);
+    showEndedToggle.addEventListener('change', renderGrid);
+    watchAllBtn.addEventListener('click', () => {
+      sessions.forEach((s) => {
+        if (s.status !== 'ended') startWatching(s);
+      });
+    });
+
+    function teardownViewer(sessionId, notifyClose = true) {
+      const ctrl = tileControllers.get(sessionId);
+      if (!ctrl) return;
+      if (ctrl.statsTimer) {
+        clearInterval(ctrl.statsTimer);
+        ctrl.statsTimer = null;
+      }
+      if (ctrl.unsubViewer) {
+        ctrl.unsubViewer();
+        ctrl.unsubViewer = null;
+      }
+      if (ctrl.unsubCandidates) {
+        ctrl.unsubCandidates();
+        ctrl.unsubCandidates = null;
+      }
+      if (ctrl.pc) {
+        try { ctrl.pc.close(); } catch {}
+        ctrl.pc = null;
+      }
+      if (ctrl.videoEl) {
+        ctrl.videoEl.srcObject = null;
+      }
+      const oldViewerId = ctrl.viewerId;
+      ctrl.viewerId = null;
+      if (notifyClose && oldViewerId) {
+        updateDoc(doc(db, 'cameraSessions', sessionId, 'viewers', oldViewerId), {
+          status: 'closed',
+          closedAtMs: Date.now(),
+        }).catch(() => {});
+      }
+      ctrl.connState = 'idle';
+      updateTileUI(ctrl, getSessionById(sessionId));
+    }
+
+    function getSessionById(id) {
+      return sessions.find((s) => s.id === id);
+    }
+
+    function startWatching(session) {
+      if (!currentUser || session.status === 'ended') return;
+      const ctrl = tileControllers.get(session.id);
+      if (!ctrl) return;
+      teardownViewer(session.id, true);
+
+      ctrl.connState = 'connecting';
+      ctrl.errorMsg = '';
+      updateTileUI(ctrl, session);
+
+      const viewerId = `view-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      ctrl.viewerId = viewerId;
+
+      const viewerDocRef = doc(db, 'cameraSessions', session.id, 'viewers', viewerId);
+      const offerCandidatesRef = collection(viewerDocRef, 'offerCandidates');
+      const answerCandidatesRef = collection(viewerDocRef, 'answerCandidates');
+
+      const pc = new RTCPeerConnection(RTC_CONFIG);
+      ctrl.pc = pc;
+      const remoteStream = new MediaStream();
+      ctrl.videoEl.srcObject = remoteStream;
+
+      const seenIce = new Set();
+      const pendingIce = [];
+      let remoteReady = false;
+
+      const attachTrack = (track) => {
+        if (!remoteStream.getTracks().some((t) => t.id === track.id)) {
+          remoteStream.addTrack(track);
+        }
+        ctrl.videoEl.srcObject = remoteStream;
+        ctrl.videoEl.play().catch(() => {});
+      };
+
+      pc.ontrack = (event) => {
+        if (event.streams && event.streams.length > 0) {
+          event.streams[0].getTracks().forEach(attachTrack);
+        } else if (event.track) {
+          attachTrack(event.track);
+        }
+      };
+
+      const onConnChange = () => {
+        if (ctrl.pc !== pc) return;
+        const connected =
+          pc.connectionState === 'connected' ||
+          pc.iceConnectionState === 'connected' ||
+          pc.iceConnectionState === 'completed';
+        const failed =
+          pc.connectionState === 'failed' ||
+          pc.iceConnectionState === 'failed';
+
+        if (connected) {
+          ctrl.connState = 'connected';
+          updateTileUI(ctrl, getSessionById(session.id));
+          if (!ctrl.statsTimer) {
+            ctrl.statsTimer = setInterval(async () => {
+              if (ctrl.pc !== pc || pc.connectionState !== 'connected') return;
+              const w = ctrl.videoEl.videoWidth;
+              const h = ctrl.videoEl.videoHeight;
+              if (w > 0 && h > 0) {
+                ctrl.statsTextEl.textContent = `${w}×${h} · Live WebRTC`;
+              }
+            }, 2000);
+          }
+        } else if (failed) {
+          ctrl.connState = 'failed';
+          ctrl.errorMsg = 'WebRTC connection failed. Click Retry.';
+          updateTileUI(ctrl, getSessionById(session.id));
+        }
+      };
+
+      pc.onconnectionstatechange = onConnChange;
+      pc.oniceconnectionstatechange = onConnChange;
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          addDoc(answerCandidatesRef, event.candidate.toJSON()).catch(() => {});
+        }
+      };
+
+      ctrl.unsubCandidates = onSnapshot(offerCandidatesRef, (snapshot) => {
+        snapshot.docChanges().forEach((change) => {
+          if (change.type !== 'added' || seenIce.has(change.doc.id)) return;
+          const data = change.doc.data();
+          if (!data || typeof data.candidate !== 'string' || !data.candidate) return;
+          seenIce.add(change.doc.id);
+          if (remoteReady && pc.currentRemoteDescription) {
+            pc.addIceCandidate(new RTCIceCandidate(data)).catch(() => {});
+          } else {
+            pendingIce.push(data);
+          }
+        });
+      });
+
+      ctrl.unsubViewer = onSnapshot(
+        viewerDocRef,
+        (snap) => {
+          if (!snap.exists() || ctrl.pc !== pc) return;
+          const data = snap.data();
+          if (data.status === 'closed') {
+            teardownViewer(session.id, false);
+            return;
+          }
+          if (data.offer && !pc.currentRemoteDescription) {
+            (async () => {
+              try {
+                await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+                remoteReady = true;
+                while (pendingIce.length > 0) {
+                  const cand = pendingIce.shift();
+                  pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+                }
+                const answer = await pc.createAnswer();
+                if (ctrl.pc !== pc) return;
+                await pc.setLocalDescription(answer);
+                await updateDoc(viewerDocRef, {
+                  answer: { type: answer.type, sdp: answer.sdp || '' },
+                  status: 'answered',
+                  answeredAtMs: Date.now(),
+                });
+              } catch (err) {
+                if (ctrl.pc !== pc) return;
+                ctrl.connState = 'failed';
+                ctrl.errorMsg = err?.message || 'Negotiation failed.';
+                updateTileUI(ctrl, getSessionById(session.id));
+              }
+            })();
+          }
+        },
+        (err) => {
+          ctrl.connState = 'failed';
+          ctrl.errorMsg = err?.message || 'Signaling error.';
+          updateTileUI(ctrl, getSessionById(session.id));
+        },
+      );
+
+      setDoc(viewerDocRef, {
+        id: viewerId,
+        adminUid: currentUser.uid,
+        adminEmail: currentUser.email || 'admin',
+        status: 'requested',
+        createdAtMs: Date.now(),
+      }).catch((err) => {
+        ctrl.connState = 'failed';
+        ctrl.errorMsg = err?.message || 'Check Firestore rules for /viewers.';
+        updateTileUI(ctrl, getSessionById(session.id));
+      });
+    }
+
+    function createTile(session) {
+      const card = document.createElement('article');
+      card.className = 'card';
+
+      const head = document.createElement('div');
+      head.className = 'tile-head';
+      const left = document.createElement('div');
+      left.style.minWidth = '0';
+
+      const titleRow = document.createElement('div');
+      titleRow.className = 'tile-title';
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      const nameSpan = document.createElement('span');
+      titleRow.append(dot, nameSpan);
+
+      const meta = document.createElement('div');
+      meta.className = 'tile-meta';
+      left.append(titleRow, meta);
+
+      const badge = document.createElement('span');
+      badge.style.fontSize = '11px';
+      badge.style.color = 'var(--muted)';
+      head.append(left, badge);
+
+      const videoWrap = document.createElement('div');
+      videoWrap.className = 'video-wrap';
+      const videoEl = document.createElement('video');
+      videoEl.autoplay = true;
+      videoEl.playsInline = true;
+      videoEl.muted = true;
+
+      const overlay = document.createElement('div');
+      overlay.className = 'overlay';
+
+      const statsBar = document.createElement('div');
+      statsBar.className = 'stats-bar hidden';
+      const statsTextEl = document.createElement('span');
+      statsTextEl.textContent = 'Live WebRTC';
+      const expandBtn = document.createElement('button');
+      expandBtn.textContent = 'Fullscreen';
+      expandBtn.style.minHeight = '26px';
+      expandBtn.style.padding = '0 8px';
+      expandBtn.style.fontSize = '11px';
+      expandBtn.style.background = 'rgba(0,0,0,0.55)';
+      expandBtn.style.color = '#fff';
+      expandBtn.style.borderColor = 'rgba(255,255,255,0.25)';
+      expandBtn.addEventListener('click', () => {
+        if (videoEl.requestFullscreen) videoEl.requestFullscreen().catch(() => {});
+      });
+      statsBar.append(statsTextEl, expandBtn);
+
+      videoWrap.append(videoEl, overlay, statsBar);
+
+      const actions = document.createElement('div');
+      actions.className = 'tile-actions';
+      const group = document.createElement('div');
+      group.className = 'btn-group';
+
+      const watchBtn = document.createElement('button');
+      watchBtn.className = 'btn-primary';
+      watchBtn.type = 'button';
+      watchBtn.textContent = 'Watch live';
+      watchBtn.addEventListener('click', () => {
+        const latest = getSessionById(session.id);
+        if (latest) startWatching(latest);
+      });
+
+      const stopBtn = document.createElement('button');
+      stopBtn.type = 'button';
+      stopBtn.textContent = 'Disconnect';
+      stopBtn.addEventListener('click', () => teardownViewer(session.id, true));
+
+      const endBtn = document.createElement('button');
+      endBtn.type = 'button';
+      endBtn.textContent = 'End';
+      endBtn.addEventListener('click', async () => {
+        teardownViewer(session.id, true);
+        try {
+          await updateDoc(doc(db, 'cameraSessions', session.id), {
+            status: 'ended',
+            endedAtMs: Date.now(),
+            viewerCount: 0,
+          });
+        } catch (err) {
+          showError(fsErrorEl, err?.message || 'Failed to end session.');
+        }
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn-danger';
+      delBtn.type = 'button';
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', async () => {
+        teardownViewer(session.id, true);
+        try {
+          await deleteDoc(doc(db, 'cameraSessions', session.id));
+        } catch (err) {
+          showError(fsErrorEl, err?.message || 'Failed to delete session.');
+        }
+      });
+
+      group.append(watchBtn, stopBtn, endBtn);
+      actions.append(group, delBtn);
+
+      card.append(head, videoWrap, actions);
+
+      const ctrl = {
+        card,
+        dot,
+        nameSpan,
+        meta,
+        badge,
+        videoEl,
+        overlay,
+        statsBar,
+        statsTextEl,
+        watchBtn,
+        stopBtn,
+        endBtn,
+        pc: null,
+        viewerId: null,
+        unsubViewer: null,
+        unsubCandidates: null,
+        statsTimer: null,
+        connState: 'idle',
+        errorMsg: '',
+        autoTried: false,
+      };
+      tileControllers.set(session.id, ctrl);
+      updateTileUI(ctrl, session);
+      return ctrl;
+    }
+
+    function updateTileUI(ctrl, session) {
+      if (!session) return;
+      ctrl.nameSpan.textContent = session.participantName || 'Guest participant';
+      ctrl.meta.textContent = `Room ${session.roomCode || 'MAIN'} · ${session.userAgentShort || 'Browser'}`;
+      ctrl.dot.className =
+        session.status === 'ended'
+          ? 'dot ended'
+          : ctrl.connState === 'connected'
+            ? 'dot live'
+            : 'dot';
+      ctrl.badge.textContent =
+        ctrl.connState === 'connected'
+          ? 'Live'
+          : session.status === 'ended'
+            ? 'Ended'
+            : session.status || 'Waiting';
+
+      if (ctrl.connState === 'connected') {
+        ctrl.overlay.classList.add('hidden');
+        ctrl.statsBar.classList.remove('hidden');
+      } else {
+        ctrl.overlay.classList.remove('hidden');
+        ctrl.statsBar.classList.add('hidden');
+        if (ctrl.connState === 'connecting') {
+          ctrl.overlay.textContent = 'Connecting WebRTC stream...';
+        } else if (ctrl.connState === 'failed') {
+          ctrl.overlay.textContent = ctrl.errorMsg || 'Connection interrupted.';
+        } else if (session.status === 'ended') {
+          ctrl.overlay.textContent = 'Participant ended sharing.';
+        } else {
+          ctrl.overlay.textContent = 'Ready to view live.';
+        }
+      }
+
+      const isEnded = session.status === 'ended';
+      const isIdle = ctrl.connState === 'idle';
+      const isFailed = ctrl.connState === 'failed';
+      ctrl.watchBtn.classList.toggle('hidden', isEnded || (!isIdle && !isFailed));
+      ctrl.watchBtn.textContent = isFailed ? 'Retry' : 'Watch live';
+      ctrl.stopBtn.classList.toggle('hidden', isIdle);
+      ctrl.endBtn.classList.toggle('hidden', isEnded);
+    }
+
+    function renderGrid() {
+      const selectedRoom = roomFilterEl.value;
+      const rooms = Array.from(new Set(sessions.map((s) => s.roomCode || 'MAIN'))).sort();
+
+      roomFilterEl.innerHTML = '';
+      const allOpt = document.createElement('option');
+      allOpt.value = 'ALL';
+      allOpt.textContent = 'All rooms';
+      roomFilterEl.appendChild(allOpt);
+      rooms.forEach((r) => {
+        const opt = document.createElement('option');
+        opt.value = r;
+        opt.textContent = `Room ${r}`;
+        roomFilterEl.appendChild(opt);
+      });
+      roomFilterEl.value = rooms.includes(selectedRoom) ? selectedRoom : 'ALL';
+
+      const includeEnded = showEndedToggle.checked;
+      const rf = roomFilterEl.value;
+      const visible = sessions.filter((s) => {
+        if (!includeEnded && s.status === 'ended') return false;
+        if (rf !== 'ALL' && (s.roomCode || 'MAIN') !== rf) return false;
+        return true;
+      });
+
+      const activeCount = sessions.filter((s) => s.status !== 'ended').length;
+      headingCount.textContent = `${activeCount} active stream${activeCount === 1 ? '' : 's'}`;
+      watchAllBtn.classList.toggle('hidden', activeCount === 0);
+
+      // Remove tiles no longer in session list
+      const visibleIds = new Set(visible.map((s) => s.id));
+      Array.from(tileControllers.keys()).forEach((id) => {
+        if (!sessions.some((s) => s.id === id)) {
+          teardownViewer(id, false);
+          const ctrl = tileControllers.get(id);
+          ctrl?.card.remove();
+          tileControllers.delete(id);
+        }
+      });
+
+      if (visible.length === 0) {
+        emptyState.classList.remove('hidden');
+        grid.classList.add('hidden');
+        return;
+      }
+
+      emptyState.classList.add('hidden');
+      grid.classList.remove('hidden');
+
+      visible.forEach((session) => {
+        let ctrl = tileControllers.get(session.id);
+        if (!ctrl) {
+          ctrl = createTile(session);
+        }
+        if (session.status === 'ended' && ctrl.connState !== 'idle') {
+          teardownViewer(session.id, false);
+        }
+        updateTileUI(ctrl, session);
+        if (!grid.contains(ctrl.card)) {
+          grid.appendChild(ctrl.card);
+        }
+        if (
+          autoWatchToggle.checked &&
+          session.status !== 'ended' &&
+          !ctrl.autoTried &&
+          ctrl.connState === 'idle'
+        ) {
+          ctrl.autoTried = true;
+          startWatching(session);
+        }
+      });
+
+      // Detach hidden tiles without closing active sessions unexpectedly
+      Array.from(tileControllers.entries()).forEach(([id, ctrl]) => {
+        if (!visibleIds.has(id) && grid.contains(ctrl.card)) {
+          ctrl.card.remove();
+        }
+      });
+    }
+
+    onAuthStateChanged(auth, (user) => {
+      currentUser = user;
+      if (unsubSessions) {
+        unsubSessions();
+        unsubSessions = null;
+      }
+      Array.from(tileControllers.keys()).forEach((id) => {
+        teardownViewer(id, true);
+        tileControllers.get(id)?.card.remove();
+        tileControllers.delete(id);
+      });
+      sessions = [];
+      showError(fsErrorEl, '');
+
+      if (!user) {
+        authSection.classList.remove('hidden');
+        dashboardSection.classList.add('hidden');
+        signOutBtn.classList.add('hidden');
+        return;
+      }
+
+      authSection.classList.add('hidden');
+      dashboardSection.classList.remove('hidden');
+      signOutBtn.classList.remove('hidden');
+      userLine.textContent = `Signed in as ${user.email || 'admin'}`;
+
+      const q = query(
+        collection(db, 'cameraSessions'),
+        orderBy('createdAtMs', 'desc'),
+        limit(25),
+      );
+
+      unsubSessions = onSnapshot(
+        q,
+        (snapshot) => {
+          showError(fsErrorEl, '');
+          sessions = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+          renderGrid();
+        },
+        (err) => {
+          showError(
+            fsErrorEl,
+            `Firestore error: ${err.message}. Publish the updated rules in Firebase Console (camera-50236).`,
+          );
+        },
+      );
+    });
+  </script>
+</body>
+</html>
