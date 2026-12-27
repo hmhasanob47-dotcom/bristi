@@ -49,7 +49,7 @@ export default function App() {
               {isAdminRoute ? <Shield className="w-4 h-" /> }
             </span>
             <span className="font-semibold text-sm tracking-tight">
-              {isAdminRoute ? 'LiveCam Admin' : 'LiveCam Desk'}
+              {isAdminRoute ? 'LiveCam Admin' : 'Magick'}
             </span>
           </div>
 
