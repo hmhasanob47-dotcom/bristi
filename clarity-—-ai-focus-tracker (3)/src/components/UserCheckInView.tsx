@@ -588,7 +588,7 @@ export function UserCheckInView() {
                 className="min-h-[48px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#0F766E] hover:bg-[#115E59] dark:bg-[#14B8A6] dark:hover:bg-[#0D9488] text-white dark:text-[#0B1120] text-sm font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
               >
                 <Camera className="w-4 h-4" />
-                Allow &amp; Share Camera
+                click
               </button>
             ) : (
               <>
